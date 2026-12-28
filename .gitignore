@@ -1,0 +1,7 @@
+cache/
+results/
+.venv/
+figs/out/
+figs/*.npy
+__pycache__/
+*.so

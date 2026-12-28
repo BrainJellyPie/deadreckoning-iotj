@@ -1,0 +1,19 @@
+"""Further summaries added to results/summary5.json: older perimeters, conditions of deployment on the same incidents, models without packet times, models trained without early and joint cuts"""
+import glob, json, os, numpy as np, pandas as pd
+from repeats import distinct
+S = json.load(open('results/summary5.json')); read = lambda p: distinct(pd.concat([pd.read_csv(f) for f in sorted(glob.glob(p))], ignore_index=True)); fires = lambda d, v: d.groupby(['src', 'fire'])[v].mean()
+def boot(x, n=4000, seed=0): g = np.random.default_rng(seed); x = np.asarray(x); m = x[g.integers(0, len(x), (n, len(x)))].mean(1); return [float(x.mean()), float(np.percentile(m, 2.5)), float(np.percentile(m, 97.5))]
+d = {w: read(f'results/perimeter/{w}.csv.gz') for w in ('main', 'background')}; S['perimeter'] = {w: {k: {str(a): boot(fires(q, 'iou')) for a, q in x[x.method == k].groupby('share')} for k in x.method.unique()} for w, x in d.items()}
+for w, x in d.items(): S['perimeter'][w]['test'] = {str(a): {k: boot(fires(x[(x.method == 'proposed') & (x.share == a)], 'iou') - fires(x[(x.method == k) & (x.share == a)], 'iou')) for k in ('perimeter', 'convcnp')} for a in (.5, .7, .85)}
+d = read('results/conditions/nets3-*.csv.gz'); C = {}
+for (c, l), q in d.groupby(['condition', 'level']):
+    o = {k: dict(iou=float(fires(z, 'iou').mean()), mae=float(fires(z, 'mae').mean()), ap=float(z.groupby('seed').ap.first().mean()) if z.ap.notna().any() else None) for k, z in q.groupby('method')}; b = [k for k in o if k != 'proposed']; r = max(b, key=lambda k: o[k]['iou']); o['test'] = dict(best=r, diff=boot(fires(q[q.method == 'proposed'], 'iou') - fires(q[q.method == r], 'iou')), convcnp=boot(fires(q[q.method == 'proposed'], 'iou') - fires(q[q.method == 'convcnp'], 'iou'))); C.setdefault(c, {})[str(l)] = o
+S['conditions'] = C
+def summary(sim, real): o = {}; a = read(sim); o['sim'] = {v: boot(fires(a, v)) for v in ('iou', 'mae')}; b = read(real); b = b[b.selected]; o['real'] = {v: boot(fires(b, v)) for v in ('iou', 'mae')}; o['tag'] = {t: float(fires(q, 'iou').mean()) for t, q in b.groupby('tag')}; return o
+if glob.glob('results/background/background__nets3d*'): S['states'] = summary('results/v5/*__convcnp_states_s*.csv.gz', 'results/background/background__nets3d*.csv.gz')
+if glob.glob('results/background/background__nets3e-proposed*'):
+    x = {k: read(f'results/background/background__nets3e-{k}*.csv.gz') for k in ('proposed', 'convcnp')}; x = {k: q[q.selected] for k, q in x.items()}; S['plain'] = {k: dict(iou=boot(fires(q, 'iou')), mae=boot(fires(q, 'mae')), tag={t: float(fires(z, 'iou').mean()) for t, z in q.groupby('tag')}) for k, q in x.items()}; S['plain']['diff'] = boot(fires(x['proposed'], 'iou') - fires(x['convcnp'], 'iou')); S['plain']['wins'] = float((fires(x['proposed'], 'iou') > fires(x['convcnp'], 'iou')).mean())
+C_ = os.environ['DR_CACHE']; F_ = {s: pd.read_csv(f'{C_}/fires/{s}.csv') for s in ('pt', 'feds', 'medeu', 'feds_new')}; S['resolution'] = {}
+for k, p in (('proposed', ('results/v5/main__proposed*', 'results/v5/new__proposed*')), ('convcnp', ('results/v5/main__convcnp_s[0-9]*', 'results/v5/new__convcnp_s[0-9]*'))):
+    m = distinct(pd.concat([pd.read_csv(f) for q in p for f in glob.glob(q)])); assert set(m.method) == {k}, set(m.method); m['side'] = np.array([F_[s].side[int(f)] for s, f in zip(m.src, m.fire)]) * m.c; m['km'] = m.asd * m.side / 64; m['spacing'] = m.side / np.sqrt(m.N); m['ratio'] = m.km / m.spacing; S['resolution'][k] = {str(n): {v: float(q.groupby(['src', 'fire'])[v].mean().median()) for v in ('km', 'side', 'spacing', 'ratio')} for n, q in list(m.groupby('N')) + [('all', m)]}
+W = json.load(open('results/windows.json')); S['windows'] = W; json.dump(S, open('results/summary5.json', 'w')); print('added', [k for k in ('perimeter', 'conditions', 'states', 'plain', 'windows') if k in S])
